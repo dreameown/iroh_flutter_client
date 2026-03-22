@@ -226,6 +226,15 @@ class NasClient {
     // Add authentication header based on configured method
     _addAuthHeader(requestHeaders, method, path);
 
+    // 与 NAS listener 约定：`api` 与 `file` 为不同 ALPN。大体积 multipart、上传/下载
+    // 若仍走 `api`，对端或中间层可能提前关连接，Dart 侧常表现为 IO 异常且信息含 "close"。
+    final tunnelProfile = _irohTunnelProfileForRequest(
+      method: method,
+      path: path,
+      headers: requestHeaders,
+      bodyBytes: bodyBytes,
+    );
+
     final responseJson = IrohFFI.sendRequest(
       endpointId: _endpointId!,
       remoteEndpointId: config.endpointId,
@@ -234,6 +243,7 @@ class NasClient {
       path: path,
       headers: requestHeaders,
       body: bodyBytes,
+      profile: tunnelProfile,
     );
 
     if (responseJson == null) {
@@ -278,6 +288,36 @@ class NasClient {
     if (v is int) return v;
     if (v is String) return int.tryParse(v) ?? 200;
     return 200;
+  }
+
+  /// 为单次请求选择 iroh 隧道 profile（Rust 侧 `api` / `file`）。
+  static String _irohTunnelProfileForRequest({
+    required String method,
+    required String path,
+    required Map<String, String> headers,
+    List<int>? bodyBytes,
+  }) {
+    final p = path.toLowerCase();
+    if (p.contains('/fs/upload')) return 'file';
+    if (p.contains('/fs/download')) return 'file';
+
+    String? contentType;
+    for (final e in headers.entries) {
+      if (e.key.toLowerCase() == 'content-type') {
+        contentType = e.value.toLowerCase();
+        break;
+      }
+    }
+    if (contentType != null && contentType.contains('multipart/form-data')) {
+      return 'file';
+    }
+
+    const largeBodyBytes = 256 * 1024;
+    if (bodyBytes != null && bodyBytes.length >= largeBodyBytes) {
+      return 'file';
+    }
+
+    return 'api';
   }
 
   /// Rust 信封里 `body` 可能是：UTF-8 文本、JSON 字符串字面量（再包一层引号）、
