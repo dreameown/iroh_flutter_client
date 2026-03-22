@@ -1,4 +1,4 @@
-library iroh_flutter_client;
+library flutter_client;
 
 import 'dart:convert';
 import 'dart:io';
@@ -10,8 +10,10 @@ import 'src/auth.dart';
 enum AuthMethod {
   /// No authentication (insecure, not recommended for production)
   none,
+
   /// HMAC-SHA256 token authentication (recommended)
   hmacToken,
+
   /// Simple API key authentication
   apiKey,
 }
@@ -24,14 +26,14 @@ class ConnectConfig {
   final String? keyFile;
   final String? secretKey;
   final String? secretKeyEnv;
-  
+
   /// Authentication method to use
   final AuthMethod authMethod;
-  
+
   /// Shared secret for HMAC token authentication
   /// Required if authMethod is AuthMethod.hmacToken
   final String? sharedSecret;
-  
+
   /// API key for simple authentication
   /// Required if authMethod is AuthMethod.apiKey
   final String? apiKey;
@@ -49,10 +51,14 @@ class ConnectConfig {
   }) {
     // Validate authentication configuration
     if (authMethod == AuthMethod.hmacToken && sharedSecret == null) {
-      throw ArgumentError('sharedSecret is required when using hmacToken authentication');
+      throw ArgumentError(
+        'sharedSecret is required when using hmacToken authentication',
+      );
     }
     if (authMethod == AuthMethod.apiKey && apiKey == null) {
-      throw ArgumentError('apiKey is required when using apiKey authentication');
+      throw ArgumentError(
+        'apiKey is required when using apiKey authentication',
+      );
     }
   }
 
@@ -69,7 +75,7 @@ class ConnectConfig {
 }
 
 /// Client for connecting to nas listener using iroh directly
-/// 
+///
 /// This client uses iroh FFI bindings to connect directly to the nas listener,
 /// without requiring an external proxy process.
 class NasClient {
@@ -80,20 +86,20 @@ class NasClient {
   NasClient({required this.config});
 
   /// Initialize the iroh endpoint
-  /// 
+  ///
   /// Must be called before making requests
   Future<bool> initialize() async {
     if (_endpointId != null) {
       return true;
     }
 
-    final secretKey = config.secretKey ?? 
-        (config.secretKeyEnv != null ? Platform.environment[config.secretKeyEnv!] : null);
+    final secretKey =
+        config.secretKey ??
+        (config.secretKeyEnv != null
+            ? Platform.environment[config.secretKeyEnv!]
+            : null);
 
-    _endpointId = IrohFFI.createEndpoint(
-      config.relayUrl,
-      secretKey: secretKey,
-    );
+    _endpointId = IrohFFI.createEndpoint(config.relayUrl, secretKey: secretKey);
 
     return _endpointId != null && _endpointId! >= 0;
   }
@@ -155,7 +161,10 @@ class NasClient {
   }
 
   /// Make a DELETE request to the nas listener
-  Future<http.Response> delete(String path, {Map<String, String>? headers}) async {
+  Future<http.Response> delete(
+    String path, {
+    Map<String, String>? headers,
+  }) async {
     return await _request('DELETE', path, headers: headers);
   }
 
@@ -244,9 +253,8 @@ class NasClient {
       }
     }
 
-    final statusCode =
-        int.parse(responseData['status_code'] as String? ?? '200');
-    final responseBody = responseData['body'] as String? ?? '';
+    final statusCode = _parseStatusCode(responseData['status_code'] ?? '200');
+    final responseBodyBytes = _httpBodyBytesFromEnvelope(responseData);
 
     final rawHeaders = responseData['headers'];
     final headersOut = <String, String>{};
@@ -257,11 +265,58 @@ class NasClient {
       });
     }
 
-    return http.Response(
-      responseBody,
+    // 始终用 bytes 构造响应，与真实 HTTP 一致；避免 body 在 Rust 侧被二次 json 编码成 String 时
+    // 与「已解析的 JSON 对象」混用导致 Dio 解析异常。
+    return http.Response.bytes(
+      responseBodyBytes,
       statusCode,
       headers: headersOut,
     );
+  }
+
+  static int _parseStatusCode(dynamic v) {
+    if (v is int) return v;
+    if (v is String) return int.tryParse(v) ?? 200;
+    return 200;
+  }
+
+  /// Rust 信封里 `body` 可能是：UTF-8 文本、JSON 字符串字面量（再包一层引号）、
+  /// 已解析的 Map/List、或 u8 数组；也可能用 `body_b64` 传二进制。
+  static List<int> _httpBodyBytesFromEnvelope(Map<String, dynamic> envelope) {
+    final b64 = envelope['body_b64'] ?? envelope['body_base64'];
+    if (b64 is String && b64.isNotEmpty) {
+      return base64Decode(b64);
+    }
+    return _coerceBodyToUtf8Bytes(envelope['body']);
+  }
+
+  static List<int> _coerceBodyToUtf8Bytes(dynamic raw) {
+    if (raw == null) return const [];
+    if (raw is String) {
+      var s = raw;
+      final t = s.trimLeft();
+      if (t.startsWith('"') && t.endsWith('"') && t.length >= 2) {
+        try {
+          final inner = jsonDecode(s);
+          if (inner is String) s = inner;
+        } catch (_) {}
+      }
+      return utf8.encode(s);
+    }
+    if (raw is List) {
+      final list = raw;
+      final asBytes =
+          list.isNotEmpty &&
+          list.every((e) => e is num && (e as num) >= 0 && (e as num) <= 255);
+      if (asBytes) {
+        return list.map((e) => (e as num).toInt()).toList();
+      }
+      return utf8.encode(jsonEncode(raw));
+    }
+    if (raw is Map) {
+      return utf8.encode(jsonEncode(raw));
+    }
+    return utf8.encode(raw.toString());
   }
 
   /// Add authentication header to request headers
@@ -283,7 +338,9 @@ class NasClient {
         break;
       case AuthMethod.apiKey:
         if (config.apiKey != null) {
-          headers['Authorization'] = IrohAuth.generateApiKeyHeader(config.apiKey!);
+          headers['Authorization'] = IrohAuth.generateApiKeyHeader(
+            config.apiKey!,
+          );
         }
         break;
     }
