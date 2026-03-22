@@ -330,6 +330,11 @@ class NasClient {
     return _coerceBodyToUtf8Bytes(envelope['body']);
   }
 
+  /// 将 Rust 信封里的 `body` 还原为字节。
+  ///
+  /// **重要**：二进制响应若为 JSON `List` 且任一元素不是 0–255 的整数，旧逻辑会走
+  /// `utf8.encode(jsonEncode(raw))`，得到的是 ASCII 形式的 `"[137,80,78,...]"`，
+  /// 不是 PNG 字节流，Flutter 会报 `Invalid image data`。
   static List<int> _coerceBodyToUtf8Bytes(dynamic raw) {
     if (raw == null) return const [];
     if (raw is String) {
@@ -341,15 +346,28 @@ class NasClient {
           if (inner is String) s = inner;
         } catch (_) {}
       }
+      // 整段为 base64（对端把文件放进 JSON 字符串但未设 body_b64 时）
+      final compact = s.trim().replaceAll(RegExp(r'\s'), '');
+      if (compact.length >= 32 &&
+          RegExp(r'^[A-Za-z0-9+/]+=*$').hasMatch(compact)) {
+        try {
+          final decoded = base64Decode(compact);
+          if (decoded.isNotEmpty) return decoded;
+        } catch (_) {}
+      }
       return utf8.encode(s);
     }
     if (raw is List) {
       final list = raw;
-      final asBytes =
-          list.isNotEmpty &&
-          list.every((e) => e is num && (e as num) >= 0 && (e as num) <= 255);
-      if (asBytes) {
-        return list.map((e) => (e as num).toInt()).toList();
+      if (list.isEmpty) return const [];
+      final asBytes = _tryCoerceU8List(list);
+      if (asBytes != null) return asBytes;
+      // 长列表绝不 jsonEncode：会把二进制变成文本垃圾
+      if (list.length > 256) {
+        throw StateError(
+          'iroh 响应 body 为 List（长度 ${list.length}）但无法解释为 u8 数组；'
+          '下载类响应应使用 body_b64 或保证每项为 0–255 整数',
+        );
       }
       return utf8.encode(jsonEncode(raw));
     }
@@ -357,6 +375,19 @@ class NasClient {
       return utf8.encode(jsonEncode(raw));
     }
     return utf8.encode(raw.toString());
+  }
+
+  /// 每项为可无损落在 0–255 的 [num] 时视为原始字节。
+  static List<int>? _tryCoerceU8List(List<dynamic> list) {
+    final out = List<int>.filled(list.length, 0);
+    for (var i = 0; i < list.length; i++) {
+      final e = list[i];
+      if (e is! num) return null;
+      if (e < 0 || e > 255) return null;
+      if (e is double && e != e.roundToDouble()) return null;
+      out[i] = e.toInt();
+    }
+    return out;
   }
 
   /// Add authentication header to request headers
