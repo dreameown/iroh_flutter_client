@@ -224,6 +224,159 @@ void logImageBytesDebug(String contextLabel, List<int> bytes) {
   );
 }
 
+class IrohWsMessage {
+  final bool isBinary;
+  final String? text;
+  final List<int>? bytes;
+
+  IrohWsMessage({required this.isBinary, this.text, this.bytes});
+}
+
+class IrohWebSocket {
+  final int sessionId;
+  bool _closed = false;
+
+  IrohWebSocket(this.sessionId);
+
+  Future<void> sendText(String text) async {
+    _ensureOpen();
+    final resp = IrohFFI.wsSend(
+      sessionId: sessionId,
+      isBinary: false,
+      data: utf8.encode(text),
+    );
+    _ensureNoError(resp, 'ws send text');
+  }
+
+  Future<void> sendBinary(List<int> bytes) async {
+    _ensureOpen();
+    final resp = IrohFFI.wsSend(
+      sessionId: sessionId,
+      isBinary: true,
+      data: bytes,
+    );
+    _ensureNoError(resp, 'ws send binary');
+  }
+
+  Future<IrohWsMessage?> read({int timeoutMs = 30000}) async {
+    _ensureOpen();
+    final resp = IrohFFI.wsRead(sessionId: sessionId, timeoutMs: timeoutMs);
+    if (resp == null) {
+      throw Exception('Iroh ws read failed');
+    }
+    final data = jsonDecode(resp) as Map<String, dynamic>;
+    if (data.containsKey('error')) {
+      throw Exception('Iroh ws read error: ${data['error']}');
+    }
+    final kind = data['type']?.toString();
+    if (kind == 'timeout') return null;
+    if (kind == 'eof' || kind == 'closed') {
+      _closed = true;
+      return null;
+    }
+    if (kind != 'message') return null;
+    final isBinary = data['is_binary'] == true;
+    if (isBinary) {
+      final body = data['body_b64'] ?? data['data_b64'];
+      if (body is String && body.isNotEmpty) {
+        return IrohWsMessage(isBinary: true, bytes: base64Decode(body));
+      }
+      return IrohWsMessage(isBinary: true, bytes: const []);
+    }
+    return IrohWsMessage(isBinary: false, text: data['text']?.toString() ?? '');
+  }
+
+  Future<void> close({int code = 1000, String reason = ''}) async {
+    if (_closed) return;
+    final resp = IrohFFI.wsClose(sessionId: sessionId, code: code, reason: reason);
+    _closed = true;
+    _ensureNoError(resp, 'ws close');
+  }
+
+  void _ensureOpen() {
+    if (_closed) {
+      throw StateError('IrohWebSocket is closed');
+    }
+  }
+
+  static void _ensureNoError(String? resp, String action) {
+    if (resp == null) {
+      throw Exception('Iroh $action failed');
+    }
+    final data = jsonDecode(resp) as Map<String, dynamic>;
+    if (data.containsKey('error')) {
+      throw Exception('Iroh $action error: ${data['error']}');
+    }
+  }
+}
+
+class IrohSseEvent {
+  final String type;
+  final String? event;
+  final String? id;
+  final String? data;
+  final int? retryMs;
+  final int? bytesBuffered;
+
+  IrohSseEvent({
+    required this.type,
+    this.event,
+    this.id,
+    this.data,
+    this.retryMs,
+    this.bytesBuffered,
+  });
+}
+
+class IrohSseSession {
+  final int sessionId;
+  bool _closed = false;
+
+  IrohSseSession(this.sessionId);
+
+  Future<IrohSseEvent?> readNext({int timeoutMs = 30000}) async {
+    if (_closed) return null;
+    final resp = IrohFFI.sseRead(sessionId: sessionId, timeoutMs: timeoutMs);
+    if (resp == null) {
+      throw Exception('Iroh sse read failed');
+    }
+    final data = jsonDecode(resp) as Map<String, dynamic>;
+    if (data.containsKey('error')) {
+      throw Exception('Iroh sse read error: ${data['error']}');
+    }
+    final type = data['type']?.toString() ?? 'unknown';
+    if (type == 'eof') {
+      _closed = true;
+    }
+    if (type == 'timeout') {
+      return null;
+    }
+    return IrohSseEvent(
+      type: type,
+      event: data['event']?.toString(),
+      id: data['id']?.toString(),
+      data: data['data']?.toString(),
+      retryMs: data['retry_ms'] is int ? data['retry_ms'] as int : null,
+      bytesBuffered: data['bytes_buffered'] is int
+          ? data['bytes_buffered'] as int
+          : null,
+    );
+  }
+
+  Future<void> close() async {
+    if (_closed) return;
+    final resp = IrohFFI.sseClose(sessionId: sessionId);
+    _closed = true;
+    if (resp == null) {
+      throw Exception('Iroh sse close failed');
+    }
+    final data = jsonDecode(resp) as Map<String, dynamic>;
+    if (data.containsKey('error')) {
+      throw Exception('Iroh sse close error: ${data['error']}');
+    }
+  }
+}
+
 /// Authentication configuration
 enum AuthMethod {
   /// No authentication (insecure, not recommended for production)
@@ -874,6 +1027,169 @@ class NasClient {
           );
         }
         break;
+    }
+  }
+
+  Future<IrohWebSocket> openWebSocket(
+    String path, {
+    Map<String, String>? headers,
+    String tunnelProfile = 'api',
+  }) async {
+    if (_endpointId == null) {
+      final initialized = await initialize();
+      if (!initialized) {
+        throw Exception('Failed to initialize iroh endpoint');
+      }
+    }
+
+    final requestHeaders = Map<String, String>.from(headers ?? {});
+    _addAuthHeader(requestHeaders, 'GET', path);
+    final resp = IrohFFI.wsOpen(
+      endpointId: _endpointId!,
+      remoteEndpointId: config.endpointId,
+      remoteAddrs: config.addrs,
+      path: path,
+      headers: requestHeaders,
+      profile: tunnelProfile,
+    );
+    if (resp == null) {
+      throw Exception('Failed to open websocket via iroh');
+    }
+    final data = jsonDecode(resp) as Map<String, dynamic>;
+    if (data.containsKey('error')) {
+      throw Exception('Iroh websocket open failed: ${data['error']}');
+    }
+    final sid = data['session_id'];
+    if (sid is! int) {
+      throw Exception('Iroh websocket open response missing session_id');
+    }
+    return IrohWebSocket(sid);
+  }
+
+  Future<IrohSseSession> openSse(
+    String path, {
+    Map<String, String>? headers,
+    String tunnelProfile = 'api',
+  }) async {
+    if (_endpointId == null) {
+      final initialized = await initialize();
+      if (!initialized) {
+        throw Exception('Failed to initialize iroh endpoint');
+      }
+    }
+
+    final requestHeaders = Map<String, String>.from(headers ?? {});
+    _addAuthHeader(requestHeaders, 'GET', path);
+    final resp = IrohFFI.sseOpen(
+      endpointId: _endpointId!,
+      remoteEndpointId: config.endpointId,
+      remoteAddrs: config.addrs,
+      path: path,
+      headers: requestHeaders,
+      profile: tunnelProfile,
+    );
+    if (resp == null) {
+      throw Exception('Failed to open SSE via iroh');
+    }
+    final data = jsonDecode(resp) as Map<String, dynamic>;
+    if (data.containsKey('error')) {
+      throw Exception('Iroh SSE open failed: ${data['error']}');
+    }
+    final sid = data['session_id'];
+    if (sid is! int) {
+      throw Exception('Iroh SSE open response missing session_id');
+    }
+    return IrohSseSession(sid);
+  }
+
+  Future<IrohSseSession> openSseRequest(
+    String method,
+    String path, {
+    Map<String, String>? headers,
+    Object? body,
+    String tunnelProfile = 'api',
+  }) async {
+    if (_endpointId == null) {
+      final initialized = await initialize();
+      if (!initialized) {
+        throw Exception('Failed to initialize iroh endpoint');
+      }
+    }
+
+    List<int>? bodyBytes;
+    if (body != null) {
+      if (body is String) {
+        bodyBytes = utf8.encode(body);
+      } else if (body is List<int>) {
+        bodyBytes = body;
+      } else {
+        bodyBytes = utf8.encode(body.toString());
+      }
+    }
+
+    final requestHeaders = Map<String, String>.from(headers ?? {});
+    _addAuthHeader(requestHeaders, method, path);
+    final resp = IrohFFI.sseOpenRequest(
+      endpointId: _endpointId!,
+      remoteEndpointId: config.endpointId,
+      remoteAddrs: config.addrs,
+      method: method,
+      path: path,
+      headers: requestHeaders,
+      body: bodyBytes,
+      profile: tunnelProfile,
+    );
+    if (resp == null) {
+      throw Exception('Failed to open SSE request via iroh');
+    }
+    final data = jsonDecode(resp) as Map<String, dynamic>;
+    if (data.containsKey('error')) {
+      throw Exception('Iroh SSE request open failed: ${data['error']}');
+    }
+    final sid = data['session_id'];
+    if (sid is! int) {
+      throw Exception('Iroh SSE request response missing session_id');
+    }
+    return IrohSseSession(sid);
+  }
+
+  /// Backward-compatible streaming API used by older callers.
+  ///
+  /// Yields SSE `data` payloads as strings. Timeout frames are skipped.
+  Stream<String> sseRequest({
+    required String method,
+    required String path,
+    Map<String, String>? headers,
+    Object? body,
+    String profile = 'api',
+    int timeoutMs = 30000,
+  }) async* {
+    final session = await openSseRequest(
+      method,
+      path,
+      headers: headers,
+      body: body,
+      tunnelProfile: profile,
+    );
+    try {
+      while (true) {
+        final ev = await session.readNext(timeoutMs: timeoutMs);
+        if (ev == null) {
+          // timeout or stream closed
+          continue;
+        }
+        if (ev.type == 'eof' || ev.type == 'closed') {
+          break;
+        }
+        final payload = ev.data;
+        if (payload != null) {
+          yield payload;
+        }
+      }
+    } finally {
+      try {
+        await session.close();
+      } catch (_) {}
     }
   }
 

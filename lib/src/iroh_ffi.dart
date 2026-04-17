@@ -119,6 +119,120 @@ class IrohFFI {
         )
       >('iroh_connect_with_profile');
 
+  static final _wsOpen = lib
+      .lookupFunction<
+        Pointer<Utf8> Function(
+          Int64 endpointId,
+          Pointer<Utf8> remoteEndpointId,
+          Pointer<Utf8> remoteAddrsJson,
+          Pointer<Utf8> path,
+          Pointer<Utf8> headersJson,
+          Pointer<Utf8> profile,
+        ),
+        Pointer<Utf8> Function(
+          int endpointId,
+          Pointer<Utf8> remoteEndpointId,
+          Pointer<Utf8> remoteAddrsJson,
+          Pointer<Utf8> path,
+          Pointer<Utf8> headersJson,
+          Pointer<Utf8> profile,
+        )
+      >('iroh_ws_open');
+
+  static final _wsSend = lib
+      .lookupFunction<
+        Pointer<Utf8> Function(
+          Int64 sessionId,
+          Int32 isBinary,
+          Pointer<Uint8> data,
+          IntPtr dataLen,
+        ),
+        Pointer<Utf8> Function(
+          int sessionId,
+          int isBinary,
+          Pointer<Uint8> data,
+          int dataLen,
+        )
+      >('iroh_ws_send');
+
+  static final _wsRead = lib
+      .lookupFunction<
+        Pointer<Utf8> Function(Int64 sessionId, Int64 timeoutMs),
+        Pointer<Utf8> Function(int sessionId, int timeoutMs)
+      >('iroh_ws_read');
+
+  static final _wsClose = lib
+      .lookupFunction<
+        Pointer<Utf8> Function(
+          Int64 sessionId,
+          Int32 code,
+          Pointer<Utf8> reason,
+        ),
+        Pointer<Utf8> Function(
+          int sessionId,
+          int code,
+          Pointer<Utf8> reason,
+        )
+      >('iroh_ws_close');
+
+  static final _sseOpen = lib
+      .lookupFunction<
+        Pointer<Utf8> Function(
+          Int64 endpointId,
+          Pointer<Utf8> remoteEndpointId,
+          Pointer<Utf8> remoteAddrsJson,
+          Pointer<Utf8> path,
+          Pointer<Utf8> headersJson,
+          Pointer<Utf8> profile,
+        ),
+        Pointer<Utf8> Function(
+          int endpointId,
+          Pointer<Utf8> remoteEndpointId,
+          Pointer<Utf8> remoteAddrsJson,
+          Pointer<Utf8> path,
+          Pointer<Utf8> headersJson,
+          Pointer<Utf8> profile,
+        )
+      >('iroh_sse_open');
+
+  static final _sseOpenRequest = lib
+      .lookupFunction<
+        Pointer<Utf8> Function(
+          Int64 endpointId,
+          Pointer<Utf8> remoteEndpointId,
+          Pointer<Utf8> remoteAddrsJson,
+          Pointer<Utf8> method,
+          Pointer<Utf8> path,
+          Pointer<Utf8> headersJson,
+          Pointer<Uint8> body,
+          IntPtr bodyLen,
+          Pointer<Utf8> profile,
+        ),
+        Pointer<Utf8> Function(
+          int endpointId,
+          Pointer<Utf8> remoteEndpointId,
+          Pointer<Utf8> remoteAddrsJson,
+          Pointer<Utf8> method,
+          Pointer<Utf8> path,
+          Pointer<Utf8> headersJson,
+          Pointer<Uint8> body,
+          int bodyLen,
+          Pointer<Utf8> profile,
+        )
+      >('iroh_sse_open_request');
+
+  static final _sseRead = lib
+      .lookupFunction<
+        Pointer<Utf8> Function(Int64 sessionId, Int64 timeoutMs),
+        Pointer<Utf8> Function(int sessionId, int timeoutMs)
+      >('iroh_sse_read');
+
+  static final _sseClose = lib
+      .lookupFunction<
+        Pointer<Utf8> Function(Int64 sessionId),
+        Pointer<Utf8> Function(int sessionId)
+      >('iroh_sse_close');
+
   static final _freeString = lib
       .lookupFunction<
         Void Function(Pointer<Utf8> ptr),
@@ -315,6 +429,210 @@ class IrohFFI {
       malloc.free(remoteAddrsJsonPtr);
       malloc.free(profilePtr);
     }
+  }
+
+  static String? wsOpen({
+    required int endpointId,
+    required String remoteEndpointId,
+    List<String>? remoteAddrs,
+    required String path,
+    Map<String, String>? headers,
+    String profile = 'api',
+  }) {
+    final remoteEndpointIdPtr = remoteEndpointId.toNativeUtf8();
+    final remoteAddrsJsonStr = remoteAddrs != null ? jsonEncode(remoteAddrs) : '[]';
+    final remoteAddrsJsonPtr = remoteAddrsJsonStr.toNativeUtf8();
+    final pathPtr = path.toNativeUtf8();
+    final headersJsonStr = headers != null ? jsonEncode(headers) : '{}';
+    final headersJsonPtr = headersJsonStr.toNativeUtf8();
+    final profilePtr = profile.toNativeUtf8();
+    try {
+      final resultPtr = _wsOpen(
+        endpointId,
+        remoteEndpointIdPtr,
+        remoteAddrsJsonPtr,
+        pathPtr,
+        headersJsonPtr,
+        profilePtr,
+      );
+      if (resultPtr == nullptr) return null;
+      final result = resultPtr.toDartString();
+      _freeString(resultPtr);
+      return result;
+    } finally {
+      malloc.free(remoteEndpointIdPtr);
+      malloc.free(remoteAddrsJsonPtr);
+      malloc.free(pathPtr);
+      malloc.free(headersJsonPtr);
+      malloc.free(profilePtr);
+    }
+  }
+
+  static String? wsSend({
+    required int sessionId,
+    required bool isBinary,
+    required List<int> data,
+  }) {
+    Pointer<Uint8>? dataPtr;
+    final len = data.length;
+    if (len > 0) {
+      dataPtr = malloc.allocate<Uint8>(len);
+      dataPtr.asTypedList(len).setAll(0, data);
+    }
+    try {
+      final resultPtr = _wsSend(
+        sessionId,
+        isBinary ? 1 : 0,
+        dataPtr ?? nullptr,
+        len,
+      );
+      if (resultPtr == nullptr) return null;
+      final result = resultPtr.toDartString();
+      _freeString(resultPtr);
+      return result;
+    } finally {
+      if (dataPtr != null) malloc.free(dataPtr);
+    }
+  }
+
+  static String? wsRead({
+    required int sessionId,
+    int timeoutMs = 0,
+  }) {
+    final resultPtr = _wsRead(sessionId, timeoutMs);
+    if (resultPtr == nullptr) return null;
+    final result = resultPtr.toDartString();
+    _freeString(resultPtr);
+    return result;
+  }
+
+  static String? wsClose({
+    required int sessionId,
+    int code = 1000,
+    String reason = '',
+  }) {
+    final reasonPtr = reason.toNativeUtf8();
+    try {
+      final resultPtr = _wsClose(sessionId, code, reasonPtr);
+      if (resultPtr == nullptr) return null;
+      final result = resultPtr.toDartString();
+      _freeString(resultPtr);
+      return result;
+    } finally {
+      malloc.free(reasonPtr);
+    }
+  }
+
+  static String? sseOpen({
+    required int endpointId,
+    required String remoteEndpointId,
+    List<String>? remoteAddrs,
+    required String path,
+    Map<String, String>? headers,
+    String profile = 'api',
+  }) {
+    final remoteEndpointIdPtr = remoteEndpointId.toNativeUtf8();
+    final remoteAddrsJsonStr = remoteAddrs != null ? jsonEncode(remoteAddrs) : '[]';
+    final remoteAddrsJsonPtr = remoteAddrsJsonStr.toNativeUtf8();
+    final pathPtr = path.toNativeUtf8();
+    final headersJsonStr = headers != null ? jsonEncode(headers) : '{}';
+    final headersJsonPtr = headersJsonStr.toNativeUtf8();
+    final profilePtr = profile.toNativeUtf8();
+    try {
+      final resultPtr = _sseOpen(
+        endpointId,
+        remoteEndpointIdPtr,
+        remoteAddrsJsonPtr,
+        pathPtr,
+        headersJsonPtr,
+        profilePtr,
+      );
+      if (resultPtr == nullptr) return null;
+      final result = resultPtr.toDartString();
+      _freeString(resultPtr);
+      return result;
+    } finally {
+      malloc.free(remoteEndpointIdPtr);
+      malloc.free(remoteAddrsJsonPtr);
+      malloc.free(pathPtr);
+      malloc.free(headersJsonPtr);
+      malloc.free(profilePtr);
+    }
+  }
+
+  static String? sseOpenRequest({
+    required int endpointId,
+    required String remoteEndpointId,
+    List<String>? remoteAddrs,
+    required String method,
+    required String path,
+    Map<String, String>? headers,
+    List<int>? body,
+    String profile = 'api',
+  }) {
+    final remoteEndpointIdPtr = remoteEndpointId.toNativeUtf8();
+    final remoteAddrsJsonStr = remoteAddrs != null ? jsonEncode(remoteAddrs) : '[]';
+    final remoteAddrsJsonPtr = remoteAddrsJsonStr.toNativeUtf8();
+    final methodPtr = method.toNativeUtf8();
+    final pathPtr = path.toNativeUtf8();
+    final headersJsonStr = headers != null ? jsonEncode(headers) : '{}';
+    final headersJsonPtr = headersJsonStr.toNativeUtf8();
+    final profilePtr = profile.toNativeUtf8();
+
+    Pointer<Uint8>? bodyPtr;
+    int bodyLen = 0;
+    if (body != null && body.isNotEmpty) {
+      bodyPtr = malloc.allocate<Uint8>(body.length);
+      bodyPtr.asTypedList(body.length).setAll(0, body);
+      bodyLen = body.length;
+    }
+
+    try {
+      final resultPtr = _sseOpenRequest(
+        endpointId,
+        remoteEndpointIdPtr,
+        remoteAddrsJsonPtr,
+        methodPtr,
+        pathPtr,
+        headersJsonPtr,
+        bodyPtr ?? nullptr,
+        bodyLen,
+        profilePtr,
+      );
+      if (resultPtr == nullptr) return null;
+      final result = resultPtr.toDartString();
+      _freeString(resultPtr);
+      return result;
+    } finally {
+      malloc.free(remoteEndpointIdPtr);
+      malloc.free(remoteAddrsJsonPtr);
+      malloc.free(methodPtr);
+      malloc.free(pathPtr);
+      malloc.free(headersJsonPtr);
+      malloc.free(profilePtr);
+      if (bodyPtr != null) malloc.free(bodyPtr);
+    }
+  }
+
+  static String? sseRead({
+    required int sessionId,
+    int timeoutMs = 30000,
+  }) {
+    final resultPtr = _sseRead(sessionId, timeoutMs);
+    if (resultPtr == nullptr) return null;
+    final result = resultPtr.toDartString();
+    _freeString(resultPtr);
+    return result;
+  }
+
+  static String? sseClose({
+    required int sessionId,
+  }) {
+    final resultPtr = _sseClose(sessionId);
+    if (resultPtr == nullptr) return null;
+    final result = resultPtr.toDartString();
+    _freeString(resultPtr);
+    return result;
   }
 
   /// Close an endpoint
