@@ -523,6 +523,10 @@ class IrohFFI {
     }
   }
 
+  /// Open an SSE (Server-Sent Events) stream over iroh.
+  ///
+  /// Returns JSON: `{ "session_id": ..., "status_code": "...", "headers": {...} }`
+  /// or `{ "error": {...} }`.
   static String? sseOpen({
     required int endpointId,
     required String remoteEndpointId,
@@ -560,6 +564,9 @@ class IrohFFI {
     }
   }
 
+  /// Open an SSE stream using an arbitrary HTTP method and optional body.
+  ///
+  /// Useful for `POST` streaming endpoints (AI chat).
   static String? sseOpenRequest({
     required int endpointId,
     required String remoteEndpointId,
@@ -614,6 +621,14 @@ class IrohFFI {
     }
   }
 
+  /// Read the next SSE event (or timeout/eof/partial) from an SSE session.
+  ///
+  /// Returns JSON:
+  /// - `{ "type":"event", "event":"message", "data":"...", ... }`
+  /// - `{ "type":"timeout" }`
+  /// - `{ "type":"eof" }`
+  /// - `{ "type":"partial", "bytes_buffered": N }`
+  /// - `{ "error": {...} }`
   static String? sseRead({
     required int sessionId,
     int timeoutMs = 30000,
@@ -625,6 +640,7 @@ class IrohFFI {
     return result;
   }
 
+  /// Close an SSE session.
   static String? sseClose({
     required int sessionId,
   }) {
