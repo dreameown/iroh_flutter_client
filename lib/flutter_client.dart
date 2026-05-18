@@ -85,7 +85,9 @@ class IrohHttpTrace {
     }
     if (looksLikePng == false &&
         looksLikeJpeg == false &&
-        (looksLikeJsonObjectOrArray || (asciiPreview != null && asciiPreview!.trimLeft().startsWith('<')))) {
+        (looksLikeJsonObjectOrArray ||
+            (asciiPreview != null &&
+                asciiPreview!.trimLeft().startsWith('<')))) {
       buf.writeln(
         '  hint: 负载不像图片魔数，更像 JSON/HTML/错误页；检查鉴权、URL、以及服务端是否对二进制使用 body_b64。',
       );
@@ -121,7 +123,8 @@ class IrohHttpTrace {
       responseContentType: ct,
       bodyByteLength: bodyBytes.length,
       envelopeBodySource: source,
-      bodyFieldRuntimeType: rawBody == null ? null : rawBody.runtimeType.toString(),
+      bodyFieldRuntimeType:
+          rawBody == null ? null : rawBody.runtimeType.toString(),
       headHex: describeBytesHeadHex(bodyBytes, maxBytes: 32),
       looksLikePng: _bytesLookLikePng(bodyBytes),
       looksLikeJpeg: _bytesLookLikeJpeg(bodyBytes),
@@ -191,7 +194,8 @@ class IrohHttpTrace {
   static bool _bytesLookLikeJsonStart(List<int> b) {
     if (b.isEmpty) return false;
     var i = 0;
-    while (i < b.length && (b[i] == 0x20 || b[i] == 0x09 || b[i] == 0x0a || b[i] == 0x0d)) {
+    while (i < b.length &&
+        (b[i] == 0x20 || b[i] == 0x09 || b[i] == 0x0a || b[i] == 0x0d)) {
       i++;
     }
     if (i >= b.length) return false;
@@ -207,7 +211,8 @@ String describeBytesHeadHex(List<int> bytes, {int maxBytes = 32}) {
   for (var i = 0; i < n; i++) {
     parts.add(bytes[i].toRadixString(16).padLeft(2, '0'));
   }
-  final more = bytes.length > maxBytes ? ' (+${bytes.length - maxBytes} bytes)' : '';
+  final more =
+      bytes.length > maxBytes ? ' (+${bytes.length - maxBytes} bytes)' : '';
   return '${parts.join(' ')}$more';
 }
 
@@ -288,7 +293,8 @@ class IrohWebSocket {
 
   Future<void> close({int code = 1000, String reason = ''}) async {
     if (_closed) return;
-    final resp = IrohFFI.wsClose(sessionId: sessionId, code: code, reason: reason);
+    final resp =
+        IrohFFI.wsClose(sessionId: sessionId, code: code, reason: reason);
     _closed = true;
     _ensureNoError(resp, 'ws close');
   }
@@ -357,9 +363,8 @@ class IrohSseSession {
       id: data['id']?.toString(),
       data: data['data']?.toString(),
       retryMs: data['retry_ms'] is int ? data['retry_ms'] as int : null,
-      bytesBuffered: data['bytes_buffered'] is int
-          ? data['bytes_buffered'] as int
-          : null,
+      bytesBuffered:
+          data['bytes_buffered'] is int ? data['bytes_buffered'] as int : null,
     );
   }
 
@@ -452,6 +457,7 @@ class ConnectConfig {
 class NasClient {
   final ConnectConfig config;
   int? _endpointId;
+  Future<bool>? _initializeFuture;
 
   /// 每次成功收到 HTTP 信封后回调，用于排查图片解码失败等（见 [IrohHttpTrace.toReport]）。
   final void Function(IrohHttpTrace trace)? onHttpTrace;
@@ -507,7 +513,8 @@ class NasClient {
       requestHeadersForTrace: _headersSafeForTrace(requestHeaders),
     );
     onHttpTrace?.call(trace);
-    if (debugLogHttpTrace || Platform.environment[kIrohFlutterTraceHttpEnv] == '1') {
+    if (debugLogHttpTrace ||
+        Platform.environment[kIrohFlutterTraceHttpEnv] == '1') {
       developer.log(trace.toReport(), name: 'iroh_flutter_client');
     }
   }
@@ -519,9 +526,22 @@ class NasClient {
     if (_endpointId != null) {
       return true;
     }
+    final existing = _initializeFuture;
+    if (existing != null) {
+      return existing;
+    }
 
-    final secretKey =
-        config.secretKey ??
+    final future = _initialize();
+    _initializeFuture = future;
+    try {
+      return await future;
+    } finally {
+      _initializeFuture = null;
+    }
+  }
+
+  Future<bool> _initialize() async {
+    final secretKey = config.secretKey ??
         (config.secretKeyEnv != null
             ? Platform.environment[config.secretKeyEnv!]
             : null);
@@ -714,7 +734,10 @@ class NasClient {
       bodyBytes: bodyBytes,
     );
 
-    final responseJson = IrohFFI.sendRequest(
+    // Keep this synchronous at the FFI boundary. The app already calls NasClient
+    // from a worker isolate; the async FFI callback can outlive hot reload and
+    // crash the Dart VM when Rust/Tokio calls back into stale metadata.
+    final responseJson = IrohFFI.sendRequestWithProfile(
       endpointId: _endpointId!,
       remoteEndpointId: config.endpointId,
       remoteAddrs: config.addrs,
