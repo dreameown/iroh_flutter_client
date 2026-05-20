@@ -216,6 +216,13 @@ String describeBytesHeadHex(List<int> bytes, {int maxBytes = 32}) {
   return '${parts.join(' ')}$more';
 }
 
+String _maskEndpoint(String endpointId) {
+  final s = endpointId.trim();
+  if (s.isEmpty) return '(empty)';
+  if (s.length <= 12) return s;
+  return '${s.substring(0, 8)}...${s.substring(s.length - 4)}';
+}
+
 /// 在图片解码失败处调用：打印魔数判断与头十六进制，便于与 [IrohHttpTrace] 对照。
 void logImageBytesDebug(String contextLabel, List<int> bytes) {
   final png = IrohHttpTrace._bytesLookLikePng(bytes);
@@ -546,7 +553,17 @@ class NasClient {
             ? Platform.environment[config.secretKeyEnv!]
             : null);
 
+    developer.log(
+      '[NasClient] createEndpoint start relay=${config.relayUrl} '
+      'remote=${_maskEndpoint(config.endpointId)} '
+      'secretKeyProvided=${secretKey != null && secretKey.trim().isNotEmpty}',
+      name: 'iroh_flutter_client',
+    );
     _endpointId = IrohFFI.createEndpoint(config.relayUrl, secretKey: secretKey);
+    developer.log(
+      '[NasClient] createEndpoint returned handle=${_endpointId ?? -999}',
+      name: 'iroh_flutter_client',
+    );
 
     return _endpointId != null && _endpointId! >= 0;
   }
