@@ -604,7 +604,8 @@ class NasClient {
   /// Make a GET request to the nas listener
   ///
   /// [tunnelProfile] 为 `null` 时按 Content-Type、Accept、请求体大小与路径扩展名自动选择
-  /// `api` / `file`；也可设为 `'api'` 或 `'file'` 强制指定（大文件/二进制下载建议 `file`）。
+  /// `api` / `file`；也可设为 `'api'`、`'file'`、`'media'` 或 `'video'`。
+  /// `media` / `video` 是 file 通道上的语义子类型，不会创建独立 ALPN。
   Future<http.Response> get(
     String path, {
     Map<String, String>? headers,
@@ -697,7 +698,7 @@ class NasClient {
     );
   }
 
-  /// 仅用于本客户端：在 [headers] 里设 `X-Iroh-Tunnel-Profile: api|file` 可强制隧道 profile，
+  /// 仅用于本客户端：在 [headers] 里设 `X-Iroh-Tunnel-Profile: api|file|media|video` 可强制隧道 profile，
   /// 该头会在发往 NAS 前移除，不污染业务 HTTP。
   static const String irohTunnelProfileHeader = 'X-Iroh-Tunnel-Profile';
 
@@ -830,7 +831,8 @@ class NasClient {
   }) {
     if (explicit != null) {
       final v = explicit.trim().toLowerCase();
-      if (v == 'file' || v == 'api') return v;
+      final normalized = _normalizeTunnelProfile(v);
+      if (normalized != null) return normalized;
     }
 
     String? fromHeader;
@@ -838,7 +840,7 @@ class NasClient {
     for (final e in headers.entries) {
       if (e.key.toLowerCase() == irohTunnelProfileHeader.toLowerCase()) {
         final v = e.value.trim().toLowerCase();
-        if (v == 'file' || v == 'api') fromHeader = v;
+        fromHeader = _normalizeTunnelProfile(v) ?? fromHeader;
         keysToRemove.add(e.key);
       }
     }
@@ -853,6 +855,14 @@ class NasClient {
       headers: headers,
       bodyBytes: bodyBytes,
     );
+  }
+
+  static String? _normalizeTunnelProfile(String v) {
+    if (v == 'api') return 'api';
+    if (v == 'file' || v == 'data' || v == 'media' || v == 'video') {
+      return 'file';
+    }
+    return null;
   }
 
   /// 按「请求语义」推断 iroh profile（Rust 侧 `api` / `file`），不依赖固定 URL 前缀。
