@@ -244,6 +244,13 @@ class IrohWsMessage {
   IrohWsMessage({required this.isBinary, this.text, this.bytes});
 }
 
+class IrohWsReadFrame {
+  final IrohWsMessage? message;
+  final bool closed;
+
+  const IrohWsReadFrame({this.message, required this.closed});
+}
+
 class IrohWebSocket {
   final int sessionId;
   bool _closed = false;
@@ -276,26 +283,11 @@ class IrohWebSocket {
     if (resp == null) {
       throw Exception('Iroh ws read failed');
     }
-    final data = jsonDecode(resp) as Map<String, dynamic>;
-    if (data.containsKey('error')) {
-      throw Exception('Iroh ws read error: ${data['error']}');
-    }
-    final kind = data['type']?.toString();
-    if (kind == 'timeout') return null;
-    if (kind == 'eof' || kind == 'closed') {
+    final frame = _parseReadFrame(resp);
+    if (frame.closed) {
       _closed = true;
-      return null;
     }
-    if (kind != 'message') return null;
-    final isBinary = data['is_binary'] == true;
-    if (isBinary) {
-      final body = data['body_b64'] ?? data['data_b64'];
-      if (body is String && body.isNotEmpty) {
-        return IrohWsMessage(isBinary: true, bytes: base64Decode(body));
-      }
-      return IrohWsMessage(isBinary: true, bytes: const []);
-    }
-    return IrohWsMessage(isBinary: false, text: data['text']?.toString() ?? '');
+    return frame.message;
   }
 
   Future<void> close({int code = 1000, String reason = ''}) async {
@@ -320,6 +312,67 @@ class IrohWebSocket {
     if (data.containsKey('error')) {
       throw Exception('Iroh $action error: ${data['error']}');
     }
+  }
+
+  static IrohWsReadFrame parseReadFrameForTest(String responseJson) =>
+      _parseReadFrame(responseJson);
+
+  static IrohWsReadFrame _parseReadFrame(String responseJson) {
+    final data = jsonDecode(responseJson) as Map<String, dynamic>;
+    if (data.containsKey('error')) {
+      throw Exception('Iroh ws read error: ${data['error']}');
+    }
+    final kind = data['type']?.toString();
+    if (kind == 'timeout' || kind == 'control') {
+      return const IrohWsReadFrame(closed: false);
+    }
+    if (kind == 'eof' || kind == 'closed' || kind == 'close') {
+      return const IrohWsReadFrame(closed: true);
+    }
+    if (kind == 'text') {
+      return IrohWsReadFrame(
+        closed: false,
+        message: IrohWsMessage(
+          isBinary: false,
+          text: data['text']?.toString() ?? '',
+        ),
+      );
+    }
+    if (kind == 'binary') {
+      final body = data['body_b64'] ?? data['data_b64'];
+      return IrohWsReadFrame(
+        closed: false,
+        message: IrohWsMessage(
+          isBinary: true,
+          bytes: body is String && body.isNotEmpty
+              ? base64Decode(body)
+              : const [],
+        ),
+      );
+    }
+    if (kind == 'message') {
+      final isBinary = data['is_binary'] == true;
+      if (isBinary) {
+        final body = data['body_b64'] ?? data['data_b64'];
+        return IrohWsReadFrame(
+          closed: false,
+          message: IrohWsMessage(
+            isBinary: true,
+            bytes: body is String && body.isNotEmpty
+                ? base64Decode(body)
+                : const [],
+          ),
+        );
+      }
+      return IrohWsReadFrame(
+        closed: false,
+        message: IrohWsMessage(
+          isBinary: false,
+          text: data['text']?.toString() ?? '',
+        ),
+      );
+    }
+    return const IrohWsReadFrame(closed: false);
   }
 }
 
